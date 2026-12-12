@@ -101,6 +101,61 @@ func (DeviceState) EnumDescriptor() ([]byte, []int) {
 	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{0}
 }
 
+type BackupState int32
+
+const (
+	BackupState_BACKUP_STATE_UNSPECIFIED BackupState = 0
+	BackupState_BACKUP_STATE_PENDING     BackupState = 1 // requested, waiting for its turn
+	BackupState_BACKUP_STATE_CREATING    BackupState = 2
+	BackupState_BACKUP_STATE_READY       BackupState = 3 // can be restored
+	BackupState_BACKUP_STATE_FAILED      BackupState = 4 // terminal; delete it and request a new one
+)
+
+// Enum value maps for BackupState.
+var (
+	BackupState_name = map[int32]string{
+		0: "BACKUP_STATE_UNSPECIFIED",
+		1: "BACKUP_STATE_PENDING",
+		2: "BACKUP_STATE_CREATING",
+		3: "BACKUP_STATE_READY",
+		4: "BACKUP_STATE_FAILED",
+	}
+	BackupState_value = map[string]int32{
+		"BACKUP_STATE_UNSPECIFIED": 0,
+		"BACKUP_STATE_PENDING":     1,
+		"BACKUP_STATE_CREATING":    2,
+		"BACKUP_STATE_READY":       3,
+		"BACKUP_STATE_FAILED":      4,
+	}
+)
+
+func (x BackupState) Enum() *BackupState {
+	p := new(BackupState)
+	*p = x
+	return p
+}
+
+func (x BackupState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (BackupState) Descriptor() protoreflect.EnumDescriptor {
+	return file_tossbox_agent_v1_agent_proto_enumTypes[1].Descriptor()
+}
+
+func (BackupState) Type() protoreflect.EnumType {
+	return &file_tossbox_agent_v1_agent_proto_enumTypes[1]
+}
+
+func (x BackupState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use BackupState.Descriptor instead.
+func (BackupState) EnumDescriptor() ([]byte, []int) {
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+}
+
 type PowerState int32
 
 const (
@@ -134,11 +189,11 @@ func (x PowerState) String() string {
 }
 
 func (PowerState) Descriptor() protoreflect.EnumDescriptor {
-	return file_tossbox_agent_v1_agent_proto_enumTypes[1].Descriptor()
+	return file_tossbox_agent_v1_agent_proto_enumTypes[2].Descriptor()
 }
 
 func (PowerState) Type() protoreflect.EnumType {
-	return &file_tossbox_agent_v1_agent_proto_enumTypes[1]
+	return &file_tossbox_agent_v1_agent_proto_enumTypes[2]
 }
 
 func (x PowerState) Number() protoreflect.EnumNumber {
@@ -147,7 +202,7 @@ func (x PowerState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use PowerState.Descriptor instead.
 func (PowerState) EnumDescriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{1}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{2}
 }
 
 type LicenseMode int32
@@ -186,11 +241,11 @@ func (x LicenseMode) String() string {
 }
 
 func (LicenseMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_tossbox_agent_v1_agent_proto_enumTypes[2].Descriptor()
+	return file_tossbox_agent_v1_agent_proto_enumTypes[3].Descriptor()
 }
 
 func (LicenseMode) Type() protoreflect.EnumType {
-	return &file_tossbox_agent_v1_agent_proto_enumTypes[2]
+	return &file_tossbox_agent_v1_agent_proto_enumTypes[3]
 }
 
 func (x LicenseMode) Number() protoreflect.EnumNumber {
@@ -199,7 +254,7 @@ func (x LicenseMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LicenseMode.Descriptor instead.
 func (LicenseMode) EnumDescriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{2}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{3}
 }
 
 type EnrollRequest struct {
@@ -966,6 +1021,9 @@ type DriverCapabilities struct {
 	// The driver can change the device password of running devices
 	// (DeviceSpec.password_revision).
 	PasswordReset bool `protobuf:"varint,13,opt,name=password_reset,json=passwordReset,proto3" json:"password_reset,omitempty"`
+	// The driver can back up devices and restore them from backups
+	// (DeviceSpec.backups / DeviceSpec.restore).
+	Backups       bool `protobuf:"varint,14,opt,name=backups,proto3" json:"backups,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1087,6 +1145,13 @@ func (x *DriverCapabilities) GetGpuFamilies() []string {
 func (x *DriverCapabilities) GetPasswordReset() bool {
 	if x != nil {
 		return x.PasswordReset
+	}
+	return false
+}
+
+func (x *DriverCapabilities) GetBackups() bool {
+	if x != nil {
+		return x.Backups
 	}
 	return false
 }
@@ -1373,6 +1438,13 @@ type DeviceStatus struct {
 	// Why applying the latest password revision failed ("" = no error; the
 	// agent keeps retrying while the device runs).
 	PasswordError string `protobuf:"bytes,11,opt,name=password_error,json=passwordError,proto3" json:"password_error,omitempty"`
+	// Backups of this device stored on the node (see DeviceSpec.backups).
+	Backups []*BackupStatus `protobuf:"bytes,12,rep,name=backups,proto3" json:"backups,omitempty"`
+	// DeviceSpec.restore.revision that was last applied (successfully or not).
+	RestoreRevision int64 `protobuf:"varint,13,opt,name=restore_revision,json=restoreRevision,proto3" json:"restore_revision,omitempty"`
+	// Why the last restore failed ("" = no error). Failed restores are not
+	// retried; the dashboard has to request a new one.
+	RestoreError  string `protobuf:"bytes,14,opt,name=restore_error,json=restoreError,proto3" json:"restore_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1484,6 +1556,111 @@ func (x *DeviceStatus) GetPasswordError() string {
 	return ""
 }
 
+func (x *DeviceStatus) GetBackups() []*BackupStatus {
+	if x != nil {
+		return x.Backups
+	}
+	return nil
+}
+
+func (x *DeviceStatus) GetRestoreRevision() int64 {
+	if x != nil {
+		return x.RestoreRevision
+	}
+	return 0
+}
+
+func (x *DeviceStatus) GetRestoreError() string {
+	if x != nil {
+		return x.RestoreError
+	}
+	return ""
+}
+
+type BackupStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BackupId      string                 `protobuf:"bytes,1,opt,name=backup_id,json=backupId,proto3" json:"backup_id,omitempty"`
+	State         BackupState            `protobuf:"varint,2,opt,name=state,proto3,enum=tossbox.agent.v1.BackupState" json:"state,omitempty"`
+	SizeMb        int64                  `protobuf:"varint,3,opt,name=size_mb,json=sizeMb,proto3" json:"size_mb,omitempty"`                // storage the backup uses on the node
+	CreatedUnix   int64                  `protobuf:"varint,4,opt,name=created_unix,json=createdUnix,proto3" json:"created_unix,omitempty"` // when the device state was captured
+	Error         string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`                                 // for BACKUP_STATE_FAILED
+	Message       string                 `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`                             // progress while creating
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupStatus) Reset() {
+	*x = BackupStatus{}
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupStatus) ProtoMessage() {}
+
+func (x *BackupStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupStatus.ProtoReflect.Descriptor instead.
+func (*BackupStatus) Descriptor() ([]byte, []int) {
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *BackupStatus) GetBackupId() string {
+	if x != nil {
+		return x.BackupId
+	}
+	return ""
+}
+
+func (x *BackupStatus) GetState() BackupState {
+	if x != nil {
+		return x.State
+	}
+	return BackupState_BACKUP_STATE_UNSPECIFIED
+}
+
+func (x *BackupStatus) GetSizeMb() int64 {
+	if x != nil {
+		return x.SizeMb
+	}
+	return 0
+}
+
+func (x *BackupStatus) GetCreatedUnix() int64 {
+	if x != nil {
+		return x.CreatedUnix
+	}
+	return 0
+}
+
+func (x *BackupStatus) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *BackupStatus) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
 type Welcome struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	NodeId   string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
@@ -1497,7 +1674,7 @@ type Welcome struct {
 
 func (x *Welcome) Reset() {
 	*x = Welcome{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1509,7 +1686,7 @@ func (x *Welcome) String() string {
 func (*Welcome) ProtoMessage() {}
 
 func (x *Welcome) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[16]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1522,7 +1699,7 @@ func (x *Welcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Welcome.ProtoReflect.Descriptor instead.
 func (*Welcome) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{16}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Welcome) GetNodeId() string {
@@ -1555,7 +1732,7 @@ type ApplyDevice struct {
 
 func (x *ApplyDevice) Reset() {
 	*x = ApplyDevice{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1567,7 +1744,7 @@ func (x *ApplyDevice) String() string {
 func (*ApplyDevice) ProtoMessage() {}
 
 func (x *ApplyDevice) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[17]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1580,7 +1757,7 @@ func (x *ApplyDevice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyDevice.ProtoReflect.Descriptor instead.
 func (*ApplyDevice) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{17}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ApplyDevice) GetDevice() *DeviceSpec {
@@ -1599,7 +1776,7 @@ type DeleteDevice struct {
 
 func (x *DeleteDevice) Reset() {
 	*x = DeleteDevice{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1611,7 +1788,7 @@ func (x *DeleteDevice) String() string {
 func (*DeleteDevice) ProtoMessage() {}
 
 func (x *DeleteDevice) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[18]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1624,7 +1801,7 @@ func (x *DeleteDevice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteDevice.ProtoReflect.Descriptor instead.
 func (*DeleteDevice) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{18}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DeleteDevice) GetDeviceId() string {
@@ -1662,13 +1839,24 @@ type DeviceSpec struct {
 	// device (drivers with DriverCapabilities.password_reset) and reports the
 	// applied revision in DeviceStatus.password_revision.
 	PasswordRevision int64 `protobuf:"varint,14,opt,name=password_revision,json=passwordRevision,proto3" json:"password_revision,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Backups that should exist for this device (drivers with
+	// DriverCapabilities.backups). The agent creates listed backups that don't
+	// exist yet (one at a time, in list order; a running device is paused or
+	// briefly frozen while its state is captured) and deletes stored backups
+	// that are no longer listed. Backups are deleted with the device.
+	Backups []*BackupSpec `protobuf:"bytes,15,rep,name=backups,proto3" json:"backups,omitempty"`
+	// Reset the device to a backup. Applied once per revision: the agent
+	// powers the device off, replaces its disks/state with the backup and then
+	// converges it to the spec's power state again. Reported in
+	// DeviceStatus.restore_revision / restore_error.
+	Restore       *RestoreSpec `protobuf:"bytes,16,opt,name=restore,proto3" json:"restore,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DeviceSpec) Reset() {
 	*x = DeviceSpec{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1680,7 +1868,7 @@ func (x *DeviceSpec) String() string {
 func (*DeviceSpec) ProtoMessage() {}
 
 func (x *DeviceSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[19]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1693,7 +1881,7 @@ func (x *DeviceSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceSpec.ProtoReflect.Descriptor instead.
 func (*DeviceSpec) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{19}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *DeviceSpec) GetDeviceId() string {
@@ -1794,6 +1982,116 @@ func (x *DeviceSpec) GetPasswordRevision() int64 {
 	return 0
 }
 
+func (x *DeviceSpec) GetBackups() []*BackupSpec {
+	if x != nil {
+		return x.Backups
+	}
+	return nil
+}
+
+func (x *DeviceSpec) GetRestore() *RestoreSpec {
+	if x != nil {
+		return x.Restore
+	}
+	return nil
+}
+
+type BackupSpec struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BackupId      string                 `protobuf:"bytes,1,opt,name=backup_id,json=backupId,proto3" json:"backup_id,omitempty"` // UUID chosen by the dashboard
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupSpec) Reset() {
+	*x = BackupSpec{}
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupSpec) ProtoMessage() {}
+
+func (x *BackupSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupSpec.ProtoReflect.Descriptor instead.
+func (*BackupSpec) Descriptor() ([]byte, []int) {
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *BackupSpec) GetBackupId() string {
+	if x != nil {
+		return x.BackupId
+	}
+	return ""
+}
+
+type RestoreSpec struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      int64                  `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"` // bumped for every restore request; 0 = none
+	BackupId      string                 `protobuf:"bytes,2,opt,name=backup_id,json=backupId,proto3" json:"backup_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RestoreSpec) Reset() {
+	*x = RestoreSpec{}
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RestoreSpec) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RestoreSpec) ProtoMessage() {}
+
+func (x *RestoreSpec) ProtoReflect() protoreflect.Message {
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RestoreSpec.ProtoReflect.Descriptor instead.
+func (*RestoreSpec) Descriptor() ([]byte, []int) {
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *RestoreSpec) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *RestoreSpec) GetBackupId() string {
+	if x != nil {
+		return x.BackupId
+	}
+	return ""
+}
+
 type Resources struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Vcpus         int32                  `protobuf:"varint,1,opt,name=vcpus,proto3" json:"vcpus,omitempty"`
@@ -1807,7 +2105,7 @@ type Resources struct {
 
 func (x *Resources) Reset() {
 	*x = Resources{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[20]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1819,7 +2117,7 @@ func (x *Resources) String() string {
 func (*Resources) ProtoMessage() {}
 
 func (x *Resources) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[20]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1832,7 +2130,7 @@ func (x *Resources) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resources.ProtoReflect.Descriptor instead.
 func (*Resources) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{20}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Resources) GetVcpus() int32 {
@@ -1883,7 +2181,7 @@ type ServiceSpec struct {
 
 func (x *ServiceSpec) Reset() {
 	*x = ServiceSpec{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[21]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1895,7 +2193,7 @@ func (x *ServiceSpec) String() string {
 func (*ServiceSpec) ProtoMessage() {}
 
 func (x *ServiceSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[21]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1908,7 +2206,7 @@ func (x *ServiceSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServiceSpec.ProtoReflect.Descriptor instead.
 func (*ServiceSpec) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{21}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ServiceSpec) GetName() string {
@@ -1957,7 +2255,7 @@ type LicenseSpec struct {
 
 func (x *LicenseSpec) Reset() {
 	*x = LicenseSpec{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[22]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1969,7 +2267,7 @@ func (x *LicenseSpec) String() string {
 func (*LicenseSpec) ProtoMessage() {}
 
 func (x *LicenseSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[22]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1982,7 +2280,7 @@ func (x *LicenseSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LicenseSpec.ProtoReflect.Descriptor instead.
 func (*LicenseSpec) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{22}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *LicenseSpec) GetMode() LicenseMode {
@@ -2022,7 +2320,7 @@ type TemplateSpec struct {
 
 func (x *TemplateSpec) Reset() {
 	*x = TemplateSpec{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[23]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2034,7 +2332,7 @@ func (x *TemplateSpec) String() string {
 func (*TemplateSpec) ProtoMessage() {}
 
 func (x *TemplateSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[23]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2047,7 +2345,7 @@ func (x *TemplateSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateSpec.ProtoReflect.Descriptor instead.
 func (*TemplateSpec) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{23}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TemplateSpec) GetId() string {
@@ -2122,7 +2420,7 @@ type ImageSpec struct {
 
 func (x *ImageSpec) Reset() {
 	*x = ImageSpec{}
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[24]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2134,7 +2432,7 @@ func (x *ImageSpec) String() string {
 func (*ImageSpec) ProtoMessage() {}
 
 func (x *ImageSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[24]
+	mi := &file_tossbox_agent_v1_agent_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2147,7 +2445,7 @@ func (x *ImageSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageSpec.ProtoReflect.Descriptor instead.
 func (*ImageSpec) Descriptor() ([]byte, []int) {
-	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{24}
+	return file_tossbox_agent_v1_agent_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ImageSpec) GetUrl() string {
@@ -2225,7 +2523,7 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\vcpu_percent\x18\x02 \x01(\x05R\n" +
 	"cpuPercent\x12\x1d\n" +
 	"\n" +
-	"storage_gb\x18\x03 \x01(\x03R\tstorageGb\"\xcb\x03\n" +
+	"storage_gb\x18\x03 \x01(\x03R\tstorageGb\"\xe5\x03\n" +
 	"\x12DriverCapabilities\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bfamilies\x18\x02 \x03(\tR\bfamilies\x12\x1a\n" +
@@ -2241,7 +2539,8 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	" \x01(\tR\agpuMode\x12\x1b\n" +
 	"\tgpu_slots\x18\v \x01(\x05R\bgpuSlots\x12!\n" +
 	"\fgpu_families\x18\f \x03(\tR\vgpuFamilies\x12%\n" +
-	"\x0epassword_reset\x18\r \x01(\bR\rpasswordReset\"t\n" +
+	"\x0epassword_reset\x18\r \x01(\bR\rpasswordReset\x12\x18\n" +
+	"\abackups\x18\x0e \x01(\bR\abackups\"t\n" +
 	"\x0ePhysicalDevice\x12\x16\n" +
 	"\x06serial\x18\x01 \x01(\tR\x06serial\x12\x16\n" +
 	"\x06family\x18\x02 \x01(\tR\x06family\x12\x14\n" +
@@ -2260,7 +2559,7 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fstorage_used_gb\x18\x03 \x01(\x03R\rstorageUsedGb\x12'\n" +
 	"\x10host_ram_used_mb\x18\x04 \x01(\x03R\rhostRamUsedMb\x12/\n" +
 	"\x14host_storage_used_gb\x18\x05 \x01(\x03R\x11hostStorageUsedGb\x121\n" +
-	"\x15host_storage_total_gb\x18\x06 \x01(\x03R\x12hostStorageTotalGb\"\xa0\x03\n" +
+	"\x15host_storage_total_gb\x18\x06 \x01(\x03R\x12hostStorageTotalGb\"\xaa\x04\n" +
 	"\fDeviceStatus\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x123\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1d.tossbox.agent.v1.DeviceStateR\x05state\x12\x14\n" +
@@ -2274,7 +2573,17 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\x10cpu_used_percent\x18\t \x01(\x01R\x0ecpuUsedPercent\x12+\n" +
 	"\x11password_revision\x18\n" +
 	" \x01(\x03R\x10passwordRevision\x12%\n" +
-	"\x0epassword_error\x18\v \x01(\tR\rpasswordError\"w\n" +
+	"\x0epassword_error\x18\v \x01(\tR\rpasswordError\x128\n" +
+	"\abackups\x18\f \x03(\v2\x1e.tossbox.agent.v1.BackupStatusR\abackups\x12)\n" +
+	"\x10restore_revision\x18\r \x01(\x03R\x0frestoreRevision\x12#\n" +
+	"\rrestore_error\x18\x0e \x01(\tR\frestoreError\"\xcc\x01\n" +
+	"\fBackupStatus\x12\x1b\n" +
+	"\tbackup_id\x18\x01 \x01(\tR\bbackupId\x123\n" +
+	"\x05state\x18\x02 \x01(\x0e2\x1d.tossbox.agent.v1.BackupStateR\x05state\x12\x17\n" +
+	"\asize_mb\x18\x03 \x01(\x03R\x06sizeMb\x12!\n" +
+	"\fcreated_unix\x18\x04 \x01(\x03R\vcreatedUnix\x12\x14\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\x12\x18\n" +
+	"\amessage\x18\x06 \x01(\tR\amessage\"w\n" +
 	"\aWelcome\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x126\n" +
@@ -2282,7 +2591,7 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\vApplyDevice\x124\n" +
 	"\x06device\x18\x01 \x01(\v2\x1c.tossbox.agent.v1.DeviceSpecR\x06device\"+\n" +
 	"\fDeleteDevice\x12\x1b\n" +
-	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\"\xc9\x05\n" +
+	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\"\xba\x06\n" +
 	"\n" +
 	"DeviceSpec\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1a\n" +
@@ -2299,10 +2608,18 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\brevision\x18\v \x01(\x03R\brevision\x12.\n" +
 	"\x13adb_authorized_keys\x18\f \x03(\tR\x11adbAuthorizedKeys\x12%\n" +
 	"\x0enetwork_policy\x18\r \x01(\tR\rnetworkPolicy\x12+\n" +
-	"\x11password_revision\x18\x0e \x01(\x03R\x10passwordRevision\x1a9\n" +
+	"\x11password_revision\x18\x0e \x01(\x03R\x10passwordRevision\x126\n" +
+	"\abackups\x18\x0f \x03(\v2\x1c.tossbox.agent.v1.BackupSpecR\abackups\x127\n" +
+	"\arestore\x18\x10 \x01(\v2\x1d.tossbox.agent.v1.RestoreSpecR\arestore\x1a9\n" +
 	"\vParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x93\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\")\n" +
+	"\n" +
+	"BackupSpec\x12\x1b\n" +
+	"\tbackup_id\x18\x01 \x01(\tR\bbackupId\"F\n" +
+	"\vRestoreSpec\x12\x1a\n" +
+	"\brevision\x18\x01 \x01(\x03R\brevision\x12\x1b\n" +
+	"\tbackup_id\x18\x02 \x01(\tR\bbackupId\"\x93\x01\n" +
 	"\tResources\x12\x14\n" +
 	"\x05vcpus\x18\x01 \x01(\x05R\x05vcpus\x12&\n" +
 	"\x0fcpu_cap_percent\x18\x02 \x01(\x05R\rcpuCapPercent\x12\x15\n" +
@@ -2346,7 +2663,13 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\x14DEVICE_STATE_STOPPED\x10\x05\x12\x1b\n" +
 	"\x17DEVICE_STATE_DESTROYING\x10\x06\x12\x1a\n" +
 	"\x16DEVICE_STATE_DESTROYED\x10\a\x12\x17\n" +
-	"\x13DEVICE_STATE_FAILED\x10\b*[\n" +
+	"\x13DEVICE_STATE_FAILED\x10\b*\x91\x01\n" +
+	"\vBackupState\x12\x1c\n" +
+	"\x18BACKUP_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14BACKUP_STATE_PENDING\x10\x01\x12\x19\n" +
+	"\x15BACKUP_STATE_CREATING\x10\x02\x12\x16\n" +
+	"\x12BACKUP_STATE_READY\x10\x03\x12\x17\n" +
+	"\x13BACKUP_STATE_FAILED\x10\x04*[\n" +
 	"\n" +
 	"PowerState\x12\x1b\n" +
 	"\x17POWER_STATE_UNSPECIFIED\x10\x00\x12\x17\n" +
@@ -2375,79 +2698,87 @@ func file_tossbox_agent_v1_agent_proto_rawDescGZIP() []byte {
 	return file_tossbox_agent_v1_agent_proto_rawDescData
 }
 
-var file_tossbox_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_tossbox_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_tossbox_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_tossbox_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_tossbox_agent_v1_agent_proto_goTypes = []any{
 	(DeviceState)(0),            // 0: tossbox.agent.v1.DeviceState
-	(PowerState)(0),             // 1: tossbox.agent.v1.PowerState
-	(LicenseMode)(0),            // 2: tossbox.agent.v1.LicenseMode
-	(*EnrollRequest)(nil),       // 3: tossbox.agent.v1.EnrollRequest
-	(*EnrollResponse)(nil),      // 4: tossbox.agent.v1.EnrollResponse
-	(*AgentMessage)(nil),        // 5: tossbox.agent.v1.AgentMessage
-	(*DashboardMessage)(nil),    // 6: tossbox.agent.v1.DashboardMessage
-	(*Ping)(nil),                // 7: tossbox.agent.v1.Ping
-	(*Pong)(nil),                // 8: tossbox.agent.v1.Pong
-	(*Hello)(nil),               // 9: tossbox.agent.v1.Hello
-	(*CapabilitiesChanged)(nil), // 10: tossbox.agent.v1.CapabilitiesChanged
-	(*Capabilities)(nil),        // 11: tossbox.agent.v1.Capabilities
-	(*NodeLimits)(nil),          // 12: tossbox.agent.v1.NodeLimits
-	(*DriverCapabilities)(nil),  // 13: tossbox.agent.v1.DriverCapabilities
-	(*PhysicalDevice)(nil),      // 14: tossbox.agent.v1.PhysicalDevice
-	(*LicensePoolInfo)(nil),     // 15: tossbox.agent.v1.LicensePoolInfo
-	(*Heartbeat)(nil),           // 16: tossbox.agent.v1.Heartbeat
-	(*ResourceUsage)(nil),       // 17: tossbox.agent.v1.ResourceUsage
-	(*DeviceStatus)(nil),        // 18: tossbox.agent.v1.DeviceStatus
-	(*Welcome)(nil),             // 19: tossbox.agent.v1.Welcome
-	(*ApplyDevice)(nil),         // 20: tossbox.agent.v1.ApplyDevice
-	(*DeleteDevice)(nil),        // 21: tossbox.agent.v1.DeleteDevice
-	(*DeviceSpec)(nil),          // 22: tossbox.agent.v1.DeviceSpec
-	(*Resources)(nil),           // 23: tossbox.agent.v1.Resources
-	(*ServiceSpec)(nil),         // 24: tossbox.agent.v1.ServiceSpec
-	(*LicenseSpec)(nil),         // 25: tossbox.agent.v1.LicenseSpec
-	(*TemplateSpec)(nil),        // 26: tossbox.agent.v1.TemplateSpec
-	(*ImageSpec)(nil),           // 27: tossbox.agent.v1.ImageSpec
-	nil,                         // 28: tossbox.agent.v1.DeviceSpec.ParamsEntry
-	nil,                         // 29: tossbox.agent.v1.TemplateSpec.ParamsEntry
+	(BackupState)(0),            // 1: tossbox.agent.v1.BackupState
+	(PowerState)(0),             // 2: tossbox.agent.v1.PowerState
+	(LicenseMode)(0),            // 3: tossbox.agent.v1.LicenseMode
+	(*EnrollRequest)(nil),       // 4: tossbox.agent.v1.EnrollRequest
+	(*EnrollResponse)(nil),      // 5: tossbox.agent.v1.EnrollResponse
+	(*AgentMessage)(nil),        // 6: tossbox.agent.v1.AgentMessage
+	(*DashboardMessage)(nil),    // 7: tossbox.agent.v1.DashboardMessage
+	(*Ping)(nil),                // 8: tossbox.agent.v1.Ping
+	(*Pong)(nil),                // 9: tossbox.agent.v1.Pong
+	(*Hello)(nil),               // 10: tossbox.agent.v1.Hello
+	(*CapabilitiesChanged)(nil), // 11: tossbox.agent.v1.CapabilitiesChanged
+	(*Capabilities)(nil),        // 12: tossbox.agent.v1.Capabilities
+	(*NodeLimits)(nil),          // 13: tossbox.agent.v1.NodeLimits
+	(*DriverCapabilities)(nil),  // 14: tossbox.agent.v1.DriverCapabilities
+	(*PhysicalDevice)(nil),      // 15: tossbox.agent.v1.PhysicalDevice
+	(*LicensePoolInfo)(nil),     // 16: tossbox.agent.v1.LicensePoolInfo
+	(*Heartbeat)(nil),           // 17: tossbox.agent.v1.Heartbeat
+	(*ResourceUsage)(nil),       // 18: tossbox.agent.v1.ResourceUsage
+	(*DeviceStatus)(nil),        // 19: tossbox.agent.v1.DeviceStatus
+	(*BackupStatus)(nil),        // 20: tossbox.agent.v1.BackupStatus
+	(*Welcome)(nil),             // 21: tossbox.agent.v1.Welcome
+	(*ApplyDevice)(nil),         // 22: tossbox.agent.v1.ApplyDevice
+	(*DeleteDevice)(nil),        // 23: tossbox.agent.v1.DeleteDevice
+	(*DeviceSpec)(nil),          // 24: tossbox.agent.v1.DeviceSpec
+	(*BackupSpec)(nil),          // 25: tossbox.agent.v1.BackupSpec
+	(*RestoreSpec)(nil),         // 26: tossbox.agent.v1.RestoreSpec
+	(*Resources)(nil),           // 27: tossbox.agent.v1.Resources
+	(*ServiceSpec)(nil),         // 28: tossbox.agent.v1.ServiceSpec
+	(*LicenseSpec)(nil),         // 29: tossbox.agent.v1.LicenseSpec
+	(*TemplateSpec)(nil),        // 30: tossbox.agent.v1.TemplateSpec
+	(*ImageSpec)(nil),           // 31: tossbox.agent.v1.ImageSpec
+	nil,                         // 32: tossbox.agent.v1.DeviceSpec.ParamsEntry
+	nil,                         // 33: tossbox.agent.v1.TemplateSpec.ParamsEntry
 }
 var file_tossbox_agent_v1_agent_proto_depIdxs = []int32{
-	9,  // 0: tossbox.agent.v1.AgentMessage.hello:type_name -> tossbox.agent.v1.Hello
-	16, // 1: tossbox.agent.v1.AgentMessage.heartbeat:type_name -> tossbox.agent.v1.Heartbeat
-	18, // 2: tossbox.agent.v1.AgentMessage.device_status:type_name -> tossbox.agent.v1.DeviceStatus
-	10, // 3: tossbox.agent.v1.AgentMessage.capabilities_changed:type_name -> tossbox.agent.v1.CapabilitiesChanged
-	8,  // 4: tossbox.agent.v1.AgentMessage.pong:type_name -> tossbox.agent.v1.Pong
-	19, // 5: tossbox.agent.v1.DashboardMessage.welcome:type_name -> tossbox.agent.v1.Welcome
-	20, // 6: tossbox.agent.v1.DashboardMessage.apply_device:type_name -> tossbox.agent.v1.ApplyDevice
-	21, // 7: tossbox.agent.v1.DashboardMessage.delete_device:type_name -> tossbox.agent.v1.DeleteDevice
-	7,  // 8: tossbox.agent.v1.DashboardMessage.ping:type_name -> tossbox.agent.v1.Ping
-	11, // 9: tossbox.agent.v1.Hello.capabilities:type_name -> tossbox.agent.v1.Capabilities
-	18, // 10: tossbox.agent.v1.Hello.devices:type_name -> tossbox.agent.v1.DeviceStatus
-	11, // 11: tossbox.agent.v1.CapabilitiesChanged.capabilities:type_name -> tossbox.agent.v1.Capabilities
-	12, // 12: tossbox.agent.v1.Capabilities.limits:type_name -> tossbox.agent.v1.NodeLimits
-	13, // 13: tossbox.agent.v1.Capabilities.drivers:type_name -> tossbox.agent.v1.DriverCapabilities
-	15, // 14: tossbox.agent.v1.Capabilities.license_pools:type_name -> tossbox.agent.v1.LicensePoolInfo
-	14, // 15: tossbox.agent.v1.DriverCapabilities.physical_devices:type_name -> tossbox.agent.v1.PhysicalDevice
-	17, // 16: tossbox.agent.v1.Heartbeat.usage:type_name -> tossbox.agent.v1.ResourceUsage
+	10, // 0: tossbox.agent.v1.AgentMessage.hello:type_name -> tossbox.agent.v1.Hello
+	17, // 1: tossbox.agent.v1.AgentMessage.heartbeat:type_name -> tossbox.agent.v1.Heartbeat
+	19, // 2: tossbox.agent.v1.AgentMessage.device_status:type_name -> tossbox.agent.v1.DeviceStatus
+	11, // 3: tossbox.agent.v1.AgentMessage.capabilities_changed:type_name -> tossbox.agent.v1.CapabilitiesChanged
+	9,  // 4: tossbox.agent.v1.AgentMessage.pong:type_name -> tossbox.agent.v1.Pong
+	21, // 5: tossbox.agent.v1.DashboardMessage.welcome:type_name -> tossbox.agent.v1.Welcome
+	22, // 6: tossbox.agent.v1.DashboardMessage.apply_device:type_name -> tossbox.agent.v1.ApplyDevice
+	23, // 7: tossbox.agent.v1.DashboardMessage.delete_device:type_name -> tossbox.agent.v1.DeleteDevice
+	8,  // 8: tossbox.agent.v1.DashboardMessage.ping:type_name -> tossbox.agent.v1.Ping
+	12, // 9: tossbox.agent.v1.Hello.capabilities:type_name -> tossbox.agent.v1.Capabilities
+	19, // 10: tossbox.agent.v1.Hello.devices:type_name -> tossbox.agent.v1.DeviceStatus
+	12, // 11: tossbox.agent.v1.CapabilitiesChanged.capabilities:type_name -> tossbox.agent.v1.Capabilities
+	13, // 12: tossbox.agent.v1.Capabilities.limits:type_name -> tossbox.agent.v1.NodeLimits
+	14, // 13: tossbox.agent.v1.Capabilities.drivers:type_name -> tossbox.agent.v1.DriverCapabilities
+	16, // 14: tossbox.agent.v1.Capabilities.license_pools:type_name -> tossbox.agent.v1.LicensePoolInfo
+	15, // 15: tossbox.agent.v1.DriverCapabilities.physical_devices:type_name -> tossbox.agent.v1.PhysicalDevice
+	18, // 16: tossbox.agent.v1.Heartbeat.usage:type_name -> tossbox.agent.v1.ResourceUsage
 	0,  // 17: tossbox.agent.v1.DeviceStatus.state:type_name -> tossbox.agent.v1.DeviceState
-	22, // 18: tossbox.agent.v1.Welcome.devices:type_name -> tossbox.agent.v1.DeviceSpec
-	22, // 19: tossbox.agent.v1.ApplyDevice.device:type_name -> tossbox.agent.v1.DeviceSpec
-	26, // 20: tossbox.agent.v1.DeviceSpec.template:type_name -> tossbox.agent.v1.TemplateSpec
-	23, // 21: tossbox.agent.v1.DeviceSpec.resources:type_name -> tossbox.agent.v1.Resources
-	24, // 22: tossbox.agent.v1.DeviceSpec.services:type_name -> tossbox.agent.v1.ServiceSpec
-	25, // 23: tossbox.agent.v1.DeviceSpec.license:type_name -> tossbox.agent.v1.LicenseSpec
-	1,  // 24: tossbox.agent.v1.DeviceSpec.power:type_name -> tossbox.agent.v1.PowerState
-	28, // 25: tossbox.agent.v1.DeviceSpec.params:type_name -> tossbox.agent.v1.DeviceSpec.ParamsEntry
-	2,  // 26: tossbox.agent.v1.LicenseSpec.mode:type_name -> tossbox.agent.v1.LicenseMode
-	27, // 27: tossbox.agent.v1.TemplateSpec.image:type_name -> tossbox.agent.v1.ImageSpec
-	29, // 28: tossbox.agent.v1.TemplateSpec.params:type_name -> tossbox.agent.v1.TemplateSpec.ParamsEntry
-	3,  // 29: tossbox.agent.v1.Enrollment.Enroll:input_type -> tossbox.agent.v1.EnrollRequest
-	5,  // 30: tossbox.agent.v1.NodeControl.Connect:input_type -> tossbox.agent.v1.AgentMessage
-	4,  // 31: tossbox.agent.v1.Enrollment.Enroll:output_type -> tossbox.agent.v1.EnrollResponse
-	6,  // 32: tossbox.agent.v1.NodeControl.Connect:output_type -> tossbox.agent.v1.DashboardMessage
-	31, // [31:33] is the sub-list for method output_type
-	29, // [29:31] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	20, // 18: tossbox.agent.v1.DeviceStatus.backups:type_name -> tossbox.agent.v1.BackupStatus
+	1,  // 19: tossbox.agent.v1.BackupStatus.state:type_name -> tossbox.agent.v1.BackupState
+	24, // 20: tossbox.agent.v1.Welcome.devices:type_name -> tossbox.agent.v1.DeviceSpec
+	24, // 21: tossbox.agent.v1.ApplyDevice.device:type_name -> tossbox.agent.v1.DeviceSpec
+	30, // 22: tossbox.agent.v1.DeviceSpec.template:type_name -> tossbox.agent.v1.TemplateSpec
+	27, // 23: tossbox.agent.v1.DeviceSpec.resources:type_name -> tossbox.agent.v1.Resources
+	28, // 24: tossbox.agent.v1.DeviceSpec.services:type_name -> tossbox.agent.v1.ServiceSpec
+	29, // 25: tossbox.agent.v1.DeviceSpec.license:type_name -> tossbox.agent.v1.LicenseSpec
+	2,  // 26: tossbox.agent.v1.DeviceSpec.power:type_name -> tossbox.agent.v1.PowerState
+	32, // 27: tossbox.agent.v1.DeviceSpec.params:type_name -> tossbox.agent.v1.DeviceSpec.ParamsEntry
+	25, // 28: tossbox.agent.v1.DeviceSpec.backups:type_name -> tossbox.agent.v1.BackupSpec
+	26, // 29: tossbox.agent.v1.DeviceSpec.restore:type_name -> tossbox.agent.v1.RestoreSpec
+	3,  // 30: tossbox.agent.v1.LicenseSpec.mode:type_name -> tossbox.agent.v1.LicenseMode
+	31, // 31: tossbox.agent.v1.TemplateSpec.image:type_name -> tossbox.agent.v1.ImageSpec
+	33, // 32: tossbox.agent.v1.TemplateSpec.params:type_name -> tossbox.agent.v1.TemplateSpec.ParamsEntry
+	4,  // 33: tossbox.agent.v1.Enrollment.Enroll:input_type -> tossbox.agent.v1.EnrollRequest
+	6,  // 34: tossbox.agent.v1.NodeControl.Connect:input_type -> tossbox.agent.v1.AgentMessage
+	5,  // 35: tossbox.agent.v1.Enrollment.Enroll:output_type -> tossbox.agent.v1.EnrollResponse
+	7,  // 36: tossbox.agent.v1.NodeControl.Connect:output_type -> tossbox.agent.v1.DashboardMessage
+	35, // [35:37] is the sub-list for method output_type
+	33, // [33:35] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_tossbox_agent_v1_agent_proto_init() }
@@ -2473,8 +2804,8 @@ func file_tossbox_agent_v1_agent_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tossbox_agent_v1_agent_proto_rawDesc), len(file_tossbox_agent_v1_agent_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   27,
+			NumEnums:      4,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

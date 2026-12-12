@@ -122,6 +122,9 @@ message DriverCapabilities {
   // The driver can change the device password of running devices
   // (DeviceSpec.password_revision).
   bool password_reset = 13;
+  // The driver can back up devices and restore them from backups
+  // (DeviceSpec.backups / DeviceSpec.restore).
+  bool backups = 14;
 }
 
 message PhysicalDevice {
@@ -180,6 +183,30 @@ message DeviceStatus {
   // Why applying the latest password revision failed ("" = no error; the
   // agent keeps retrying while the device runs).
   string password_error = 11;
+  // Backups of this device stored on the node (see DeviceSpec.backups).
+  repeated BackupStatus backups = 12;
+  // DeviceSpec.restore.revision that was last applied (successfully or not).
+  int64 restore_revision = 13;
+  // Why the last restore failed ("" = no error). Failed restores are not
+  // retried; the dashboard has to request a new one.
+  string restore_error = 14;
+}
+
+enum BackupState {
+  BACKUP_STATE_UNSPECIFIED = 0;
+  BACKUP_STATE_PENDING = 1;     // requested, waiting for its turn
+  BACKUP_STATE_CREATING = 2;
+  BACKUP_STATE_READY = 3;       // can be restored
+  BACKUP_STATE_FAILED = 4;      // terminal; delete it and request a new one
+}
+
+message BackupStatus {
+  string backup_id = 1;
+  BackupState state = 2;
+  int64 size_mb = 3;            // storage the backup uses on the node
+  int64 created_unix = 4;       // when the device state was captured
+  string error = 5;             // for BACKUP_STATE_FAILED
+  string message = 6;           // progress while creating
 }
 
 // ---------------------------------------------------------------- dashboard -> agent
@@ -229,6 +256,26 @@ message DeviceSpec {
   // device (drivers with DriverCapabilities.password_reset) and reports the
   // applied revision in DeviceStatus.password_revision.
   int64 password_revision = 14;
+  // Backups that should exist for this device (drivers with
+  // DriverCapabilities.backups). The agent creates listed backups that don't
+  // exist yet (one at a time, in list order; a running device is paused or
+  // briefly frozen while its state is captured) and deletes stored backups
+  // that are no longer listed. Backups are deleted with the device.
+  repeated BackupSpec backups = 15;
+  // Reset the device to a backup. Applied once per revision: the agent
+  // powers the device off, replaces its disks/state with the backup and then
+  // converges it to the spec's power state again. Reported in
+  // DeviceStatus.restore_revision / restore_error.
+  RestoreSpec restore = 16;
+}
+
+message BackupSpec {
+  string backup_id = 1;         // UUID chosen by the dashboard
+}
+
+message RestoreSpec {
+  int64 revision = 1;           // bumped for every restore request; 0 = none
+  string backup_id = 2;
 }
 
 message Resources {
