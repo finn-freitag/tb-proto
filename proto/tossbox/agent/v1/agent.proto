@@ -119,6 +119,9 @@ message DriverCapabilities {
   int32 gpu_slots = 11;
   // Families that can use the GPU (empty = all families of the driver).
   repeated string gpu_families = 12;
+  // The driver can change the device password of running devices
+  // (DeviceSpec.password_revision).
+  bool password_reset = 13;
 }
 
 message PhysicalDevice {
@@ -172,6 +175,11 @@ message DeviceStatus {
   // Measured CPU usage of the device as a share of the whole node (0-100),
   // averaged since the previous status; 0 = idle or unknown.
   double cpu_used_percent = 9;
+  // DeviceSpec.password_revision whose password is active in the device.
+  int64 password_revision = 10;
+  // Why applying the latest password revision failed ("" = no error; the
+  // agent keeps retrying while the device runs).
+  string password_error = 11;
 }
 
 // ---------------------------------------------------------------- dashboard -> agent
@@ -215,6 +223,12 @@ message DeviceSpec {
   // firewall blocks private networks) or "offline" (no outbound traffic at
   // all; the device is still reachable through its forwarded ports).
   string network_policy = 13;
+  // Bumped by the dashboard when it resets the device password. The
+  // password in the spec's services is set at provisioning; when this
+  // changes later, the agent applies the new password to the running
+  // device (drivers with DriverCapabilities.password_reset) and reports the
+  // applied revision in DeviceStatus.password_revision.
+  int64 password_revision = 14;
 }
 
 message Resources {

@@ -962,7 +962,10 @@ type DriverCapabilities struct {
 	// Devices that can have a GPU at the same time; -1 = unlimited (shared).
 	GpuSlots int32 `protobuf:"varint,11,opt,name=gpu_slots,json=gpuSlots,proto3" json:"gpu_slots,omitempty"`
 	// Families that can use the GPU (empty = all families of the driver).
-	GpuFamilies   []string `protobuf:"bytes,12,rep,name=gpu_families,json=gpuFamilies,proto3" json:"gpu_families,omitempty"`
+	GpuFamilies []string `protobuf:"bytes,12,rep,name=gpu_families,json=gpuFamilies,proto3" json:"gpu_families,omitempty"`
+	// The driver can change the device password of running devices
+	// (DeviceSpec.password_revision).
+	PasswordReset bool `protobuf:"varint,13,opt,name=password_reset,json=passwordReset,proto3" json:"password_reset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1079,6 +1082,13 @@ func (x *DriverCapabilities) GetGpuFamilies() []string {
 		return x.GpuFamilies
 	}
 	return nil
+}
+
+func (x *DriverCapabilities) GetPasswordReset() bool {
+	if x != nil {
+		return x.PasswordReset
+	}
+	return false
 }
 
 type PhysicalDevice struct {
@@ -1358,8 +1368,13 @@ type DeviceStatus struct {
 	// Measured CPU usage of the device as a share of the whole node (0-100),
 	// averaged since the previous status; 0 = idle or unknown.
 	CpuUsedPercent float64 `protobuf:"fixed64,9,opt,name=cpu_used_percent,json=cpuUsedPercent,proto3" json:"cpu_used_percent,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// DeviceSpec.password_revision whose password is active in the device.
+	PasswordRevision int64 `protobuf:"varint,10,opt,name=password_revision,json=passwordRevision,proto3" json:"password_revision,omitempty"`
+	// Why applying the latest password revision failed ("" = no error; the
+	// agent keeps retrying while the device runs).
+	PasswordError string `protobuf:"bytes,11,opt,name=password_error,json=passwordError,proto3" json:"password_error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DeviceStatus) Reset() {
@@ -1453,6 +1468,20 @@ func (x *DeviceStatus) GetCpuUsedPercent() float64 {
 		return x.CpuUsedPercent
 	}
 	return 0
+}
+
+func (x *DeviceStatus) GetPasswordRevision() int64 {
+	if x != nil {
+		return x.PasswordRevision
+	}
+	return 0
+}
+
+func (x *DeviceStatus) GetPasswordError() string {
+	if x != nil {
+		return x.PasswordError
+	}
+	return ""
 }
 
 type Welcome struct {
@@ -1627,8 +1656,14 @@ type DeviceSpec struct {
 	// firewall blocks private networks) or "offline" (no outbound traffic at
 	// all; the device is still reachable through its forwarded ports).
 	NetworkPolicy string `protobuf:"bytes,13,opt,name=network_policy,json=networkPolicy,proto3" json:"network_policy,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Bumped by the dashboard when it resets the device password. The
+	// password in the spec's services is set at provisioning; when this
+	// changes later, the agent applies the new password to the running
+	// device (drivers with DriverCapabilities.password_reset) and reports the
+	// applied revision in DeviceStatus.password_revision.
+	PasswordRevision int64 `protobuf:"varint,14,opt,name=password_revision,json=passwordRevision,proto3" json:"password_revision,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DeviceSpec) Reset() {
@@ -1750,6 +1785,13 @@ func (x *DeviceSpec) GetNetworkPolicy() string {
 		return x.NetworkPolicy
 	}
 	return ""
+}
+
+func (x *DeviceSpec) GetPasswordRevision() int64 {
+	if x != nil {
+		return x.PasswordRevision
+	}
+	return 0
 }
 
 type Resources struct {
@@ -2183,7 +2225,7 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\vcpu_percent\x18\x02 \x01(\x05R\n" +
 	"cpuPercent\x12\x1d\n" +
 	"\n" +
-	"storage_gb\x18\x03 \x01(\x03R\tstorageGb\"\xa4\x03\n" +
+	"storage_gb\x18\x03 \x01(\x03R\tstorageGb\"\xcb\x03\n" +
 	"\x12DriverCapabilities\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bfamilies\x18\x02 \x03(\tR\bfamilies\x12\x1a\n" +
@@ -2198,7 +2240,8 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\bgpu_mode\x18\n" +
 	" \x01(\tR\agpuMode\x12\x1b\n" +
 	"\tgpu_slots\x18\v \x01(\x05R\bgpuSlots\x12!\n" +
-	"\fgpu_families\x18\f \x03(\tR\vgpuFamilies\"t\n" +
+	"\fgpu_families\x18\f \x03(\tR\vgpuFamilies\x12%\n" +
+	"\x0epassword_reset\x18\r \x01(\bR\rpasswordReset\"t\n" +
 	"\x0ePhysicalDevice\x12\x16\n" +
 	"\x06serial\x18\x01 \x01(\tR\x06serial\x12\x16\n" +
 	"\x06family\x18\x02 \x01(\tR\x06family\x12\x14\n" +
@@ -2217,7 +2260,7 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fstorage_used_gb\x18\x03 \x01(\x03R\rstorageUsedGb\x12'\n" +
 	"\x10host_ram_used_mb\x18\x04 \x01(\x03R\rhostRamUsedMb\x12/\n" +
 	"\x14host_storage_used_gb\x18\x05 \x01(\x03R\x11hostStorageUsedGb\x121\n" +
-	"\x15host_storage_total_gb\x18\x06 \x01(\x03R\x12hostStorageTotalGb\"\xcc\x02\n" +
+	"\x15host_storage_total_gb\x18\x06 \x01(\x03R\x12hostStorageTotalGb\"\xa0\x03\n" +
 	"\fDeviceStatus\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x123\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1d.tossbox.agent.v1.DeviceStateR\x05state\x12\x14\n" +
@@ -2228,7 +2271,10 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fstorage_used_mb\x18\x06 \x01(\x03R\rstorageUsedMb\x12!\n" +
 	"\fupdated_unix\x18\a \x01(\x03R\vupdatedUnix\x12$\n" +
 	"\x0ememory_used_mb\x18\b \x01(\x03R\fmemoryUsedMb\x12(\n" +
-	"\x10cpu_used_percent\x18\t \x01(\x01R\x0ecpuUsedPercent\"w\n" +
+	"\x10cpu_used_percent\x18\t \x01(\x01R\x0ecpuUsedPercent\x12+\n" +
+	"\x11password_revision\x18\n" +
+	" \x01(\x03R\x10passwordRevision\x12%\n" +
+	"\x0epassword_error\x18\v \x01(\tR\rpasswordError\"w\n" +
 	"\aWelcome\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x126\n" +
@@ -2236,7 +2282,7 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	"\vApplyDevice\x124\n" +
 	"\x06device\x18\x01 \x01(\v2\x1c.tossbox.agent.v1.DeviceSpecR\x06device\"+\n" +
 	"\fDeleteDevice\x12\x1b\n" +
-	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\"\x9c\x05\n" +
+	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\"\xc9\x05\n" +
 	"\n" +
 	"DeviceSpec\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1a\n" +
@@ -2252,7 +2298,8 @@ const file_tossbox_agent_v1_agent_proto_rawDesc = "" +
 	" \x03(\v2(.tossbox.agent.v1.DeviceSpec.ParamsEntryR\x06params\x12\x1a\n" +
 	"\brevision\x18\v \x01(\x03R\brevision\x12.\n" +
 	"\x13adb_authorized_keys\x18\f \x03(\tR\x11adbAuthorizedKeys\x12%\n" +
-	"\x0enetwork_policy\x18\r \x01(\tR\rnetworkPolicy\x1a9\n" +
+	"\x0enetwork_policy\x18\r \x01(\tR\rnetworkPolicy\x12+\n" +
+	"\x11password_revision\x18\x0e \x01(\x03R\x10passwordRevision\x1a9\n" +
 	"\vParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x93\x01\n" +
