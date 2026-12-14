@@ -10,6 +10,13 @@
 // Security: Enrollment.Enroll is called over TLS with the dashboard CA pinned
 // (fingerprint contained in the enrollment token) and authenticated by the
 // one-time token. NodeControl.Connect requires mTLS with the issued client cert.
+//
+// Artifacts (since v0.9): the dashboard is the hub for everything stored off
+// the node (exported backups, captured images). Agents move artifacts with
+// the Artifacts service on the same mTLS server; every transfer additionally
+// needs a short-lived token the dashboard issued for exactly that node,
+// artifact and direction. Where the dashboard keeps artifacts (local disk,
+// S3, restic, ...) is not visible to agents. See docs/PROTOCOL-v0.9.md.
 syntax = "proto3";
 
 package tossbox.agent.v1;
@@ -67,6 +74,219 @@ message DashboardMessage {
 message Ping { int64 nonce = 1; }
 message Pong { int64 nonce = 1; }
 
+// ---------------------------------------------------------------- artifacts
+
+// Artifacts moves artifact payloads between agents and the dashboard. Served
+// on the same mTLS gRPC server as NodeControl; the caller must present its
+// node client certificate (checked exactly like NodeControl.Connect) AND a
+// token from the spec (ArtifactTarget.upload_token, ArtifactSource /
+// ImageSpec.download_token). The dashboard accepts a token only if it was
+// issued for this node (mTLS identity), this artifact_id and this direction,
+// and has not expired. Tokens are checked when a call starts; a transfer
+// that started with a valid token may finish after the token expired.
+//
+// Status codes the agent must distinguish:
+//   UNAUTHENTICATED     token unknown, expired, revoked or not bound to this
+//                       node/artifact/direction (also: no client cert). Not a
+//                       failure of the work item: the agent puts the transfer
+//                       on hold, lists the artifact in
+//                       DeviceStatus.token_rejected_artifacts and retries as
+//                       soon as the spec carries a different token.
+//   PERMISSION_DENIED   the node certificate is no longer valid (re-enroll).
+//   ALREADY_EXISTS      Upload: the artifact is already complete (e.g. the
+//                       response of an earlier attempt was lost). The agent
+//                       treats the upload as successful.
+//   NOT_FOUND           Download: the artifact does not exist (any more).
+//   OUT_OF_RANGE        Download: offset > artifact size.
+//   RESOURCE_EXHAUSTED  Upload: size limit or storage quota exceeded.
+//   INVALID_ARGUMENT /  Upload: malformed stream, metadata that does not
+//   DATA_LOSS           match what the token was issued for, chunk too big,
+//                       size or sha256 mismatch (DATA_LOSS). Permanent.
+//   UNAVAILABLE, DEADLINE_EXCEEDED, ABORTED, INTERNAL
+//                       transient; the agent retries with backoff (uploads
+//                       from the start, downloads resume at their offset).
+service Artifacts {
+  // Client stream: exactly one UploadRequest.header, then any number of
+  // UploadRequest.chunk, then exactly one UploadRequest.trailer, then the
+  // client closes the stream. The dashboard stores the artifact only after
+  // it verified the trailer (byte count and sha256 it computed itself over
+  // the received chunks); incomplete or failed uploads are discarded. A new
+  // upload of an incomplete artifact replaces any earlier, still open upload
+  // of it (latest wins). Uploads are not resumable.
+  rpc Upload(stream UploadRequest) returns (UploadResponse);
+  // Server stream: first DownloadResponse.header, then chunks covering bytes
+  // [offset, size_bytes) of the payload in order, then the stream ends (OK).
+  // The agent verifies the byte count and the sha256 over the complete
+  // payload (including bytes it already had before resuming at an offset)
+  // and discards the download on mismatch.
+  rpc Download(DownloadRequest) returns (stream DownloadResponse);
+}
+
+// Maximum payload bytes per UploadRequest.chunk / DownloadResponse.chunk.
+// Senders should use exactly this size except for the last chunk; receivers
+// reject larger chunks (INVALID_ARGUMENT).
+//   1 MiB = 1048576 bytes
+
+enum ArtifactKind {
+  ARTIFACT_KIND_UNSPECIFIED = 0;
+  // A device backup, payload format "tar" (see ArtifactManifest). Can be
+  // restored with RestoreSpec.artifact, into the same driver and arch only.
+  ARTIFACT_KIND_BACKUP = 1;
+  // A disk/device image usable as template image (ImageSpec url
+  // "artifact:<id>"), e.g. produced by DeviceSpec.image_captures.
+  ARTIFACT_KIND_IMAGE = 2;
+}
+
+// Describes an artifact's content. Sent by the uploader in UploadHeader,
+// stored by the dashboard and returned in DownloadHeader; for "tar" payloads
+// also embedded as ArtifactManifest.info. Unknown/empty fields mean unknown.
+message ArtifactInfo {
+  ArtifactKind kind = 1;
+  // Driver that produced the content ("libvirt", "lxc", ...). Backups only
+  // restore into devices of the same driver. Images are usable by this
+  // driver (and by others that understand the format, at the dashboard's
+  // discretion).
+  string driver = 2;
+  // Driver sub-backend, e.g. android "cuttlefish" / "redroid" / "emulator",
+  // microvm "firecracker" / "cloud-hypervisor". Backups restore only into
+  // the same backend unless the driver documents otherwise.
+  string backend = 3;
+  // Guest CPU architecture: "x86_64" or "arm64" (same values as
+  // Capabilities.arch). Must match the node's arch to restore or boot.
+  string arch = 4;
+  // Payload container format:
+  //   "tar"    manifest.json + data/ tree (see ArtifactManifest); always
+  //            used for backups, and for images that are not a single disk
+  //            file (e.g. an LXC rootfs or an Android AVD directory)
+  //   "qcow2", "raw", "vhdx"
+  //            a single disk image file (images only)
+  string format = 5;
+  // Compression applied to the WHOLE payload stream: "" (none) or "zstd".
+  // Sizes and sha256 of the transfer refer to the compressed bytes.
+  string compression = 6;
+  // Template the source device was created from (informational; the
+  // dashboard uses it to pick a template for devices restored from it).
+  string template_id = 7;
+  string template_version = 8;
+  string family = 9;            // "linux", "windows", "android", "bsd", ...
+  string guest_profile = 10;
+  // Device the content was taken from, and the backup / capture that
+  // produced it ("" if not applicable).
+  string source_device_id = 11;
+  string source_backup_id = 12;
+  string capture_id = 13;
+  int64 created_unix = 14;      // when the device state was captured
+  // Smallest Resources.storage_gb a device restored from / created with
+  // this artifact can have (virtual disk size of the source); the agent
+  // never shrinks storage below it.
+  int64 min_storage_gb = 15;
+  // Resources of the source device (informational default for restores).
+  Resources resources = 16;
+  // Backups: DeviceStatus.password_revision of the source device when the
+  // backup was made. Only meaningful if restored into the same device_id.
+  int64 password_revision = 17;
+  // Images: the image was generalized (ImageCaptureSpec.generalize).
+  bool generalized = 18;
+  // Driver specific metadata needed to boot the content, e.g. libvirt
+  // "firmware" = "bios" | "uefi" | "uefi-secureboot", "tpm" = "2.0",
+  // "machine" = "q35". Keys are driver-defined; keep values short.
+  map<string, string> params = 19;
+  string agent_version = 20;    // agent that wrote the artifact
+}
+
+// First entry of every "tar" payload, named "manifest.json": the protojson
+// encoding of this message (snake_case field names, i.e. UseProtoNames;
+// readers must accept both name styles and ignore unknown fields). At most
+// 1 MiB. All other entries are below "data/" and must be listed in files
+// (directories may be omitted). See docs/PROTOCOL-v0.9.md for the tar rules
+// readers enforce (no links/devices, no "..", sizes as listed, ...).
+message ArtifactManifest {
+  int32 version = 1;            // manifest format version, currently 1
+  ArtifactInfo info = 2;
+  repeated ArtifactFile files = 3;
+}
+
+message ArtifactFile {
+  // Slash-separated path relative to the tar root, starting with "data/",
+  // clean (no "", ".", ".." elements, no leading "/", no backslashes).
+  string path = 1;
+  int64 size_bytes = 2;
+  // Permission bits (0-0777, no setuid/setgid/sticky); 0 = 0644.
+  uint32 mode = 3;
+}
+
+message UploadRequest {
+  oneof msg {
+    UploadHeader header = 1;    // first message
+    bytes chunk = 2;            // payload data, at most 1 MiB each
+    UploadTrailer trailer = 3;  // last message
+  }
+}
+
+message UploadHeader {
+  string artifact_id = 1;       // ArtifactTarget.artifact_id
+  string token = 2;             // ArtifactTarget.upload_token
+  ArtifactInfo info = 3;
+  // Payload size if known in advance, 0 = unknown. If set, the dashboard
+  // may reject the upload early (RESOURCE_EXHAUSTED) and the trailer must
+  // report the same size.
+  int64 size_bytes = 4;
+}
+
+message UploadTrailer {
+  int64 size_bytes = 1;         // total payload bytes sent
+  string sha256 = 2;            // lowercase hex sha256 of the payload
+  // Size of the payload after decompression (= size_bytes without
+  // compression), 0 = unknown. Lets downloaders check free space.
+  int64 content_size_bytes = 3;
+}
+
+message UploadResponse {
+  string artifact_id = 1;
+  int64 size_bytes = 2;
+  string sha256 = 3;
+}
+
+message DownloadRequest {
+  string artifact_id = 1;
+  string token = 2;             // ArtifactSource / ImageSpec download_token
+  // Resume: start sending at this payload byte offset (0 = from the start).
+  int64 offset = 3;
+}
+
+message DownloadResponse {
+  oneof msg {
+    DownloadHeader header = 1;  // first message
+    bytes chunk = 2;            // payload data, at most 1 MiB each
+  }
+}
+
+message DownloadHeader {
+  string artifact_id = 1;
+  ArtifactInfo info = 2;
+  int64 size_bytes = 3;         // total payload size
+  string sha256 = 4;            // lowercase hex sha256 of the whole payload
+  int64 content_size_bytes = 5; // after decompression, 0 = unknown
+  int64 offset = 6;             // first byte that follows (= request offset)
+}
+
+// Where the agent uploads an artifact (backup export, image capture).
+message ArtifactTarget {
+  // UUID chosen by the dashboard; [A-Za-z0-9-], at most 64 characters.
+  string artifact_id = 1;
+  // Opaque, dashboard-issued, bound to (node, artifact_id, upload), expiring.
+  // Secret: agents never log it and persist it only with mode 0600 (if at
+  // all). The dashboard replaces it with a fresh one when it expires or is
+  // rejected (DeviceStatus.token_rejected_artifacts).
+  string upload_token = 2;
+}
+
+// Where the agent downloads an artifact from (restore).
+message ArtifactSource {
+  string artifact_id = 1;       // as in ArtifactTarget
+  string download_token = 2;    // bound to (node, artifact_id, download); secret
+}
+
 // ---------------------------------------------------------------- agent -> dashboard
 
 message Hello {
@@ -79,8 +299,11 @@ message Hello {
 message CapabilitiesChanged { Capabilities capabilities = 1; }
 
 message Capabilities {
-  string arch = 1;              // "x86_64", "arm64"
-  string os = 2;                // "linux", "darwin"
+  // Host CPU architecture, normalized: "x86_64" or "arm64" (never "amd64"
+  // or "aarch64"). The dashboard picks per-arch template images and only
+  // restores artifacts with the same ArtifactInfo.arch on the node.
+  string arch = 1;
+  string os = 2;                // "linux", "darwin", "windows" (hyperv nodes)
   int32 host_cores = 3;
   int64 host_ram_mb = 4;
   int64 host_storage_gb = 5;
@@ -100,10 +323,19 @@ message NodeLimits {
 }
 
 message DriverCapabilities {
-  string name = 1;              // "libvirt", "docker-qemu", "lxc", "android", "orchard", "usb-phone"
-  repeated string families = 2; // "linux", "windows", "android", "macos", "ios"
+  // Driver name: "libvirt", "docker-qemu", "lxc", "android", "orchard",
+  // "usb-phone", "microvm" (Firecracker / Cloud Hypervisor microVMs),
+  // "proxmox" (VMs on a Proxmox VE host), "incus-vm" (Incus virtual
+  // machines), "hyperv" (Hyper-V on a Windows host).
+  string name = 1;
+  // OS families the driver can run: "linux", "windows", "android", "macos",
+  // "ios", "bsd" (FreeBSD, OpenBSD, NetBSD).
+  repeated string families = 2;
   repeated string services = 3; // "ssh", "rdp", "vnc", "adb", "http", "https"
-  repeated string backends = 4; // driver sub-backends, e.g. "cuttlefish", "redroid"
+  // Driver sub-backends, e.g. android "cuttlefish", "redroid", "emulator"
+  // (Android Emulator AVDs, incl. Google Play system images); microvm
+  // "firecracker", "cloud-hypervisor".
+  repeated string backends = 4;
   // For count-based drivers (orchard, usb-phone): total slots; 0 = resource-based.
   int32 fixed_slots = 5;
   bool healthy = 6;
@@ -125,6 +357,27 @@ message DriverCapabilities {
   // The driver can back up devices and restore them from backups
   // (DeviceSpec.backups / DeviceSpec.restore).
   bool backups = 14;
+  // Backups can be exported as artifacts (BackupSpec.export) and devices can
+  // be restored from backup artifacts (RestoreSpec.artifact), including
+  // creating a device that does not exist on this node yet. Implies backups.
+  bool backup_artifacts = 15;
+  // The driver can capture device images as artifacts
+  // (DeviceSpec.image_captures) and boot templates from image artifacts
+  // (ImageSpec url "artifact:<id>").
+  bool image_capture = 16;
+  // Which resource changes the driver applies to existing devices
+  // (DeviceSpec.resources); unset = none.
+  ResizeCapabilities resize = 17;
+}
+
+// Resource changes on existing devices. Without the *_live flag a change
+// to a running device is applied the next time the device is stopped (see
+// Resources).
+message ResizeCapabilities {
+  bool cpu_ram = 1;             // vcpus, ram_mb, cpu_cap_percent while stopped
+  bool cpu_ram_live = 2;        // ... also while running (hotplug / cgroups)
+  bool disk = 3;                // grow storage_gb while stopped
+  bool disk_live = 4;           // ... also while running
 }
 
 message PhysicalDevice {
@@ -190,6 +443,26 @@ message DeviceStatus {
   // Why the last restore failed ("" = no error). Failed restores are not
   // retried; the dashboard has to request a new one.
   string restore_error = 14;
+  // Image captures requested in DeviceSpec.image_captures (and finished
+  // ones until the dashboard removes them from the spec).
+  repeated ImageCaptureStatus image_captures = 15;
+  // Resources the device is actually configured with right now (storage_gb
+  // = current virtual disk size). Unset = unknown (e.g. not created yet).
+  Resources applied_resources = 16;
+  // DeviceSpec.resources differ from applied_resources and the agent will
+  // apply them the next time the device is stopped (the driver cannot
+  // change them while it runs, or a live change failed; see resize_error).
+  bool resources_pending = 17;
+  // Why (part of) the requested resources were not or cannot be applied,
+  // e.g. "storage cannot shrink below 40 GB", "driver cannot resize",
+  // "memory hotplug failed: ..." ("" = no error).
+  string resize_error = 18;
+  // Artifacts whose transfer the dashboard rejected with UNAUTHENTICATED
+  // (token expired/invalid): backup exports, image capture uploads, restore
+  // downloads and artifact template images of this device. The transfer is
+  // on hold, not failed; the agent retries when the spec carries a
+  // different token for that artifact, and removes the entry then.
+  repeated string token_rejected_artifacts = 19;
 }
 
 enum BackupState {
@@ -207,6 +480,57 @@ message BackupStatus {
   int64 created_unix = 4;       // when the device state was captured
   string error = 5;             // for BACKUP_STATE_FAILED
   string message = 6;           // progress while creating
+  // Upload of this backup to the dashboard (BackupSpec.export); unset = no
+  // export requested.
+  ExportStatus export = 7;
+}
+
+enum ExportState {
+  EXPORT_STATE_UNSPECIFIED = 0; // no export
+  EXPORT_STATE_PENDING = 1;     // waiting for the backup, its turn or a fresh token
+  EXPORT_STATE_UPLOADING = 2;
+  EXPORT_STATE_DONE = 3;        // the dashboard confirmed the complete artifact
+  EXPORT_STATE_FAILED = 4;      // retried when the dashboard sends a different upload_token
+}
+
+message ExportStatus {
+  string artifact_id = 1;       // the export target this state belongs to
+  ExportState state = 2;
+  string message = 3;           // progress, e.g. "Uploading (42%)", "waiting for a new upload token"
+  string error = 4;             // for EXPORT_STATE_FAILED
+  int64 done_bytes = 5;         // payload bytes sent so far
+  int64 total_bytes = 6;        // expected payload bytes, 0 = unknown (compressing on the fly)
+  // For EXPORT_STATE_DONE: the uploaded payload as the agent computed it
+  // (the dashboard's own record of the artifact is authoritative).
+  int64 size_bytes = 7;
+  string sha256 = 8;
+}
+
+enum CaptureState {
+  CAPTURE_STATE_UNSPECIFIED = 0;
+  CAPTURE_STATE_PENDING = 1;    // requested, waiting for its turn
+  CAPTURE_STATE_CREATING = 2;   // copying disks, generalizing, converting
+  CAPTURE_STATE_UPLOADING = 3;  // also while waiting for a new upload token
+  CAPTURE_STATE_READY = 4;      // the dashboard confirmed the complete artifact
+  CAPTURE_STATE_FAILED = 5;     // terminal; request a new capture (new capture_id)
+}
+
+message ImageCaptureStatus {
+  string capture_id = 1;
+  string artifact_id = 2;
+  CaptureState state = 3;
+  string message = 4;           // progress / generalization notes
+  string error = 5;             // for CAPTURE_STATE_FAILED
+  int64 done_bytes = 6;         // while uploading
+  int64 total_bytes = 7;        // 0 = unknown
+  // Known once the image exists (CAPTURE_STATE_UPLOADING / READY); same
+  // meaning as in ArtifactInfo / UploadTrailer.
+  int64 size_bytes = 8;
+  string sha256 = 9;
+  string format = 10;           // "qcow2", "raw", "vhdx", "tar"
+  string compression = 11;      // "" or "zstd"
+  string arch = 12;
+  int64 min_storage_gb = 13;    // virtual disk size of the image
 }
 
 // ---------------------------------------------------------------- dashboard -> agent
@@ -234,6 +558,7 @@ message DeviceSpec {
   string hostname = 2;          // DNS-safe slug, also used as guest hostname
   string driver = 3;
   TemplateSpec template = 4;
+  // Applied to existing devices too since v0.9 (see Resources).
   Resources resources = 5;
   repeated ServiceSpec services = 6;
   repeated string ssh_authorized_keys = 7;
@@ -261,23 +586,137 @@ message DeviceSpec {
   // exist yet (one at a time, in list order; a running device is paused or
   // briefly frozen while its state is captured) and deletes stored backups
   // that are no longer listed. Backups are deleted with the device.
+  //
+  // A backup contains ALL device state needed to boot it again: disks and,
+  // where the driver has them, firmware state such as UEFI variables
+  // (NVRAM) and the TPM state, plus the driver metadata needed to recreate
+  // the device (e.g. firmware type, machine type).
+  //
+  // Ordering: in one spec change, power changes are applied first, then
+  // backups are deleted/created/exported, then a restore, then image
+  // captures. So "power STOPPED + new backup with export" yields a final,
+  // cleanly shut down backup (used to move devices between nodes).
   repeated BackupSpec backups = 15;
   // Reset the device to a backup. Applied once per revision: the agent
   // powers the device off, replaces its disks/state with the backup and then
   // converges it to the spec's power state again. Reported in
   // DeviceStatus.restore_revision / restore_error.
+  //
+  // With RestoreSpec.artifact the backup is downloaded from the dashboard
+  // and verified BEFORE the device is touched. If the device does not exist
+  // on this node yet, the agent creates it from the artifact instead of
+  // provisioning it from the template image (see RestoreSpec).
   RestoreSpec restore = 16;
+  // Images to capture from this device and upload as artifacts (drivers
+  // with DriverCapabilities.image_capture). Processed one at a time in list
+  // order, after backup work. A capture removed from the spec is cancelled
+  // if still running and forgotten otherwise; the dashboard removes
+  // captures once it has seen them READY or FAILED.
+  repeated ImageCaptureSpec image_captures = 17;
 }
 
 message BackupSpec {
   string backup_id = 1;         // UUID chosen by the dashboard
+  // Upload the backup to the dashboard as an ARTIFACT_KIND_BACKUP artifact
+  // once it is READY (drivers with DriverCapabilities.backup_artifacts).
+  // May be added to an existing READY backup later. Reported in
+  // BackupStatus.export.
+  //  - A changed upload_token (same artifact_id) never restarts a DONE
+  //    export and does not interrupt a running upload; it is used for the
+  //    next attempt: an export on hold because of a rejected token, or a
+  //    FAILED export (a new token is the dashboard's way to retry it).
+  //  - A changed artifact_id starts a new export (the old state is dropped).
+  //  - Removing export cancels a running upload.
+  //  - The agent persists DONE across restarts; an upload interrupted by an
+  //    agent restart starts again from the beginning.
+  // After DONE the dashboard may drop the backup from the spec: the local
+  // copy is deleted, the artifact stays in the dashboard.
+  ArtifactTarget export = 2;
 }
 
 message RestoreSpec {
   int64 revision = 1;           // bumped for every restore request; 0 = none
+  // Local backup of this device (BackupStatus READY). Empty if artifact set.
   string backup_id = 2;
+  // Restore from an ARTIFACT_KIND_BACKUP artifact instead of a local
+  // backup (drivers with DriverCapabilities.backup_artifacts).
+  //
+  // The artifact must have been made by the same driver (and backend) for
+  // the node's arch, and min_storage_gb <= resources.storage_gb; otherwise
+  // the agent aborts after the download header, changes nothing and reports
+  // restore_error (e.g. "artifact is a lxc/arm64 backup, device is
+  // libvirt/x86_64").
+  //
+  // Existing device: download + verify into a temporary location, then
+  // restore as for a local backup; the downloaded copy is deleted
+  // afterwards.
+  //
+  // Device does not exist on the node yet (restore of an off-node backup
+  // after the device was deleted, moving a device between nodes): the agent
+  // creates the device from the artifact INSTEAD of fetching the template
+  // image and provisioning the guest. It never falls back to a fresh
+  // template install. It still applies everything from the spec that lives
+  // outside the guest disk: resources (disk grown to storage_gb if larger),
+  // services and port forwards, network policy, GPU, power and readiness.
+  // Guest-internal settings (users, SSH keys, hostname) are the backup's;
+  // drivers may apply the hostname best effort. The device is reported
+  // PROVISIONING (message: download/restore progress) until done, then
+  // restore_revision = revision. On failure the device is FAILED with
+  // restore_revision = revision and restore_error set, and partial state is
+  // removed; a new revision retries (the dashboard may send a fresh token),
+  // DeleteDevice gives up.
+  //
+  // Passwords: ArtifactInfo.password_revision is used only if
+  // source_device_id equals this device_id (e.g. a move that kept the
+  // device_id); otherwise the agent treats the restored password as
+  // revision 0, so a DeviceSpec.password_revision > 0 makes drivers with
+  // password_reset apply the spec's password once the device is ready.
+  //
+  // A rejected download token is not a failure: the restore waits (listed
+  // in DeviceStatus.token_rejected_artifacts, restore_revision unchanged)
+  // until the spec carries a different download_token for the same
+  // revision. Transient errors are retried, resuming the download.
+  ArtifactSource artifact = 3;
 }
 
+message ImageCaptureSpec {
+  // UUID chosen by the dashboard.
+  string capture_id = 1;
+  // Capture from this local READY backup; empty = from the device's
+  // current disks. The device does not have to be stopped: like a backup,
+  // a running device is paused or briefly frozen while its disks are copied
+  // (crash consistent; filesystem consistent where a guest agent can
+  // freeze). For a clean image the dashboard should stop the device first.
+  // The device itself is never modified: generalization and conversion run
+  // on the copy, offline.
+  string backup_id = 2;
+  // Best effort generalization of the copy so devices created from the
+  // image get their own identity: reset machine-id, remove SSH host keys,
+  // clean cloud-init instance state (so it runs again), DHCP leases, shell
+  // histories, logs, the provisioning user's password. Windows cannot be
+  // sysprepped offline: the agent only does what is safe and says so in
+  // ImageCaptureStatus.message (run sysprep in the guest before capturing).
+  bool generalize = 3;
+  // Upload target (an ARTIFACT_KIND_IMAGE artifact). Token handling as for
+  // BackupSpec.export; a FAILED capture is not retried.
+  ArtifactTarget target = 4;
+}
+
+// Since v0.9 changes to vcpus, ram_mb, cpu_cap_percent and storage_gb of
+// an existing device are applied (drivers with DriverCapabilities.resize):
+//  - stopped device: applied right away (disk grown, config changed).
+//  - running device: applied live if the driver has the matching *_live
+//    flag; otherwise (or if the live change fails, see resize_error) the
+//    change stays pending (DeviceStatus.resources_pending) and is applied
+//    the next time the device is stopped, before it is started again. The
+//    agent never restarts a device just to resize it; the dashboard does
+//    that (power STOPPED, then RUNNING) when the user asks for it.
+//  - storage_gb only grows: a smaller value is ignored and reported in
+//    resize_error. Growing the guest's partition/filesystem is the guest's
+//    job (cloud-init growpart at next boot); drivers may do it best effort.
+//  - gpus is not changed on existing devices.
+// DeviceStatus.applied_resources reports what the device has right now.
+// Without the capability, changes are ignored and reported in resize_error.
 message Resources {
   int32 vcpus = 1;
   int32 cpu_cap_percent = 2;    // share of node CPU, enforced via cgroups; 0 = no cap
@@ -310,8 +749,12 @@ message LicenseSpec {
 message TemplateSpec {
   string id = 1;
   string version = 2;
-  string family = 3;            // "linux", "windows", "android", "macos", "ios"
-  string guest_profile = 4;     // "cloud-init", "windows-unattend", "android", "tart", "phone"
+  string family = 3;            // "linux", "windows", "android", "macos", "ios", "bsd"
+  // How the guest is provisioned: "cloud-init", "windows-unattend",
+  // "android", "tart", "phone", ... Free-form: new values (e.g. for OpenBSD
+  // autoinstall or NixOS) may appear; an agent/driver that does not know a
+  // profile fails provisioning with a clear message.
+  string guest_profile = 4;
   string readiness = 5;         // "ssh", "rdp", "adb", "none"
   string default_user = 6;
   ImageSpec image = 7;          // image for the selected driver
@@ -324,7 +767,23 @@ message ImageSpec {
   //   local:<file>          file in the agent's image directory (e.g. licensed Windows images)
   //   docker://<ref>        container image (docker-qemu, android/redroid)
   //   oci://<ref>           OCI image (orchard/tart)
+  //   artifact:<artifact_id> ARTIFACT_KIND_IMAGE artifact in the dashboard
+  //                         (e.g. a captured image), fetched with
+  //                         Artifacts.Download using download_token,
+  //                         decompressed and cached like https images. The
+  //                         cache key is the artifact id (artifacts are
+  //                         immutable); token changes don't invalidate it.
+  // The dashboard picks the image matching the node's arch and driver.
   string url = 1;
-  string format = 2;            // "qcow2", "raw", "img", "iso", "container"
-  string sha256 = 3;            // optional checksum for downloads
+  // "qcow2", "raw", "img", "iso", "container", "vhdx", "tar" (for artifact
+  // images: ArtifactInfo.format)
+  string format = 2;
+  // Optional checksum for downloads. For artifact: urls the sha256 of the
+  // artifact payload (as transferred, i.e. compressed).
+  string sha256 = 3;
+  // Only for artifact: urls: token bound to (node, artifact_id, download).
+  // Secret. If it is rejected the device stays PROVISIONING, the artifact
+  // is listed in DeviceStatus.token_rejected_artifacts and the download is
+  // retried when the spec carries a different token.
+  string download_token = 4;
 }
