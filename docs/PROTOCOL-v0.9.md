@@ -152,10 +152,10 @@ It verifies the total size and the sha256 over the whole payload. If
 
 | code | meaning | agent |
 |---|---|---|
-| `UNAUTHENTICATED` | token unknown, expired, revoked or not bound to this node/artifact/direction | hold: list the artifact in `DeviceStatus.token_rejected_artifacts` and wait for a different token |
+| `UNAUTHENTICATED` | token unknown, expired, revoked or not bound to this node/artifact/direction (this includes downloads of artifacts that don't exist) | hold: list the artifact in `DeviceStatus.token_rejected_artifacts` and wait for a different token |
 | `PERMISSION_DENIED` | node certificate no longer valid | fail the item. The node must re-enroll |
 | `ALREADY_EXISTS` | upload: artifact already complete | success |
-| `NOT_FOUND` | download: artifact gone | fail |
+| `NOT_FOUND` | download: artifact gone (only answered after the token was verified; for an unknown artifact id the dashboard answers `UNAUTHENTICATED` like for a bad token, so ids can't be probed) | fail |
 | `OUT_OF_RANGE` | download: offset > size | restart the download at 0 once, then fail |
 | `RESOURCE_EXHAUSTED` | size limit or quota | fail |
 | `INVALID_ARGUMENT`, `DATA_LOSS`, `FAILED_PRECONDITION` | malformed or not matching | fail |
